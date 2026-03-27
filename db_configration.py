@@ -1,12 +1,20 @@
-import mysql.connector
+import os
+from mysql.connector import pooling
+
+connection_pool = pooling.MySQLConnectionPool(
+    pool_name="mypool",
+    pool_size=10,          
+    pool_reset_session=True,
+    host=os.getenv("DB_HOST", "localhost"),
+    user=os.getenv("DB_USER", "root"),
+    password=os.getenv("DB_PASSWORD", "actowiz"),
+    database=os.getenv("DB_NAME", "worldpostalcode")
+)
+
 
 def db_connection():
-    return mysql.connector.connect(
-        host="localhost",
-        user="root",
-        password="actowiz",
-        database="worldpostalcode"
-    )
+    return connection_pool.get_connection()
+
 
 def create_country_table(table_name: str):
     conn = db_connection()
@@ -25,11 +33,12 @@ def create_country_table(table_name: str):
     cursor.close()
     conn.close()
 
+
 def create_region_table():
     conn = db_connection()
     cursor = conn.cursor()
     query = """
-    CREATE TABLE IF NOT EXISTS regions_table (
+    CREATE TABLE IF NOT EXISTS regions_info (
         id INT AUTO_INCREMENT PRIMARY KEY,
         country_name VARCHAR(255),
         country_url VARCHAR(255),
@@ -44,11 +53,12 @@ def create_region_table():
     cursor.close()
     conn.close()
 
+
 def create_place_table():
     conn = db_connection()
     cursor = conn.cursor()
     query = """
-    CREATE TABLE IF NOT EXISTS places_table (
+    CREATE TABLE IF NOT EXISTS places_info (
         id INT AUTO_INCREMENT PRIMARY KEY,
         country_name VARCHAR(255),
         country_url VARCHAR(255),
@@ -66,22 +76,30 @@ def create_place_table():
     conn.close()
 
 
-def insert_into_db(table_name: str, data: dict):
+def insert_many(table_name: str, data_list: list):
+    if not data_list:
+        return
+
     conn = db_connection()
     cursor = conn.cursor()
-    columns = ", ".join(data.keys())
-    placeholders = ", ".join(["%s"] * len(data))
+
+    columns = ", ".join(data_list[0].keys())
+    placeholders = ", ".join(["%s"] * len(data_list[0]))
     query = f"INSERT IGNORE INTO {table_name} ({columns}) VALUES ({placeholders})"
+    values = [tuple(d.values()) for d in data_list]
+
     try:
-        cursor.execute(query, tuple(data.values()))
+        cursor.executemany(query, values)
         conn.commit()
     except Exception as e:
-        print(f"Insert error {table_name}: {e}")
+        conn.rollback()
+        print(f"Insert many error [{table_name}]: {e}")
     finally:
         cursor.close()
         conn.close()
 
-def update_status(table_name, country_url, status):
+
+def update_status(table_name: str, country_url: str, status: str):
     conn = db_connection()
     cursor = conn.cursor()
     query = f"""
@@ -89,19 +107,31 @@ def update_status(table_name, country_url, status):
     SET status = %s
     WHERE country_url = %s
     """
-    cursor.execute(query, (status, country_url))
-    conn.commit()
-    cursor.close()
-    conn.close()
+    try:
+        cursor.execute(query, (status, country_url))
+        conn.commit()
+    except Exception as e:
+        conn.rollback()
+        print(f"Update status error [{table_name}]: {e}")
+    finally:
+        cursor.close()
+        conn.close()
 
-def get_pending_countries(table_name):
+
+def get_pending_countries(table_name: str):
     conn = db_connection()
     cursor = conn.cursor()
-    cursor.execute(f"""
-        SELECT country_name, country_url
-        FROM {table_name}
-        WHERE status = 'pending'
-    """)
-    result = cursor.fetchall()
-    conn.close()
-    return [{"country_name": r[0], "country_url": r[1]} for r in result]
+    try:
+        cursor.execute(f"""
+            SELECT country_name, country_url
+            FROM {table_name}
+            WHERE status = 'pending'
+        """)
+        result = cursor.fetchall()
+        return [{"country_name": r[0], "country_url": r[1]} for r in result]
+    except Exception as e:
+        print(f"Fetch error [{table_name}]: {e}")
+        return []
+    finally:
+        cursor.close()
+        conn.close()
