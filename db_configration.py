@@ -38,7 +38,7 @@ def create_region_table():
     conn = db_connection()
     cursor = conn.cursor()
     query = """
-    CREATE TABLE IF NOT EXISTS regions_info (
+    CREATE TABLE IF NOT EXISTS regions(
         id INT AUTO_INCREMENT PRIMARY KEY,
         country_name VARCHAR(255),
         country_url VARCHAR(255),
@@ -58,7 +58,7 @@ def create_place_table():
     conn = db_connection()
     cursor = conn.cursor()
     query = """
-    CREATE TABLE IF NOT EXISTS places_info (
+    CREATE TABLE IF NOT EXISTS places(
         id INT AUTO_INCREMENT PRIMARY KEY,
         country_name VARCHAR(255),
         country_url VARCHAR(255),
@@ -80,24 +80,40 @@ def insert_many(table_name: str, data_list: list):
     if not data_list:
         return
 
-    conn = db_connection()
-    cursor = conn.cursor()
+    retries = 3
 
-    columns = ", ".join(data_list[0].keys())
-    placeholders = ", ".join(["%s"] * len(data_list[0]))
-    query = f"INSERT IGNORE INTO {table_name} ({columns}) VALUES ({placeholders})"
-    values = [tuple(d.values()) for d in data_list]
+    for attempt in range(retries):
+        conn = db_connection()
+        cursor = conn.cursor()
 
-    try:
-        cursor.executemany(query, values)
-        conn.commit()
-    except Exception as e:
-        conn.rollback()
-        print(f"Insert many error [{table_name}]: {e}")
-    finally:
-        cursor.close()
-        conn.close()
+        columns = ", ".join(data_list[0].keys())
+        placeholders = ", ".join(["%s"] * len(data_list[0]))
+        query = f"INSERT IGNORE INTO {table_name} ({columns}) VALUES ({placeholders})"
+        values = [tuple(d.values()) for d in data_list]
 
+        try:
+            cursor.executemany(query, values)
+            conn.commit()
+            cursor.close()
+            conn.close()
+            return
+
+        except Exception as e:
+            conn.rollback()
+            cursor.close()
+            conn.close()
+
+            if "1213" in str(e):
+                import time
+                time.sleep(0.5 * (attempt + 1))
+                continue
+            else:
+                print(f"Insert many error [{table_name}]: {e}")
+                return
+
+    print(f"Insert failed after retries [{table_name}]")
+def update_country_status(table_name: str, country_url: str, status: str):
+    return update_status(table_name, country_url, status)
 
 def update_status(table_name: str, country_url: str, status: str):
     conn = db_connection()
@@ -113,6 +129,21 @@ def update_status(table_name: str, country_url: str, status: str):
     except Exception as e:
         conn.rollback()
         print(f"Update status error [{table_name}]: {e}")
+    finally:
+        cursor.close()
+        conn.close()
+
+# New function added to handle dynamic region status
+def update_region_status(region_url: str, status: str):
+    conn = db_connection()
+    cursor = conn.cursor()
+    query = "UPDATE regions SET status = %s WHERE region_url = %s"
+    try:
+        cursor.execute(query, (status, region_url))
+        conn.commit()
+    except Exception as e:
+        conn.rollback()
+        print(f"Update region status error: {e}")
     finally:
         cursor.close()
         conn.close()
